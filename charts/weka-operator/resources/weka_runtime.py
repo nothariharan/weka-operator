@@ -1717,11 +1717,17 @@ class ReleaseSpec:
     feature_flags: Optional[str] = None
 
 
+RELEASE_DIR = "/opt/weka/dist/release"
+
+# Drivers builders push other versions' specs into drivers-dist's release dir once its agent is up,
+# so this must run at load time, before the agent starts.
+DIST_STARTUP_SPECS = os.listdir(RELEASE_DIR) if MODE == "drivers-dist" else []
+
+
 async def get_release_spec() -> ReleaseSpec:
-    release_dir = "/opt/weka/dist/release"
-    files = os.listdir(release_dir)
+    files = DIST_STARTUP_SPECS if MODE == "drivers-dist" else os.listdir(RELEASE_DIR)
     assert len(files) == 1, Exception(f"Expected one release spec file, found: {files}")
-    spec_file_path = os.path.join(release_dir, files[0])
+    spec_file_path = os.path.join(RELEASE_DIR, files[0])
 
     with open(spec_file_path, 'r') as f:
         data = json.load(f)
@@ -4910,6 +4916,15 @@ async def main():
         kernel_signature = get_kernel_signature()
         if not kernel_signature:
             raise Exception("Failed to get kernel signature from built drivers")
+        with open(os.path.join(RELEASE_DIR, f"{version}.spec")) as f:
+            spec = json.load(f)
+        # the kernel-specific zips clients fetch from dist: one per compiled driver
+        driver_files = sorted({
+            f"{name}-{driver['vers']}-{kernel_signature}.zip"
+            for container in spec["containers"].values()
+            for name, driver in container.get("drivers", {}).items()
+            if "compile_command" in driver
+        })
         write_results({
             "driver_built": True,
             "err": "",
@@ -4918,6 +4933,7 @@ async def main():
             "kernel_signature": kernel_signature,
             "weka_pack_not_supported": False,
             "no_weka_drivers_handling": not WEKA_DRIVERS_HANDLING,
+            "driver_files": driver_files,
         })
         logging.info(f"Build results written for version {version}")
 
